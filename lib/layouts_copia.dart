@@ -31,6 +31,9 @@ enum ResultadoSalvarLayout {
 typedef SalvamentoLayout = ({
   ResultadoSalvarLayout resultado,
   Set<String> codigosAntes,
+  // Só no conflito: produtos que estão no banco e não estão na edição da
+  // tela — o que um "Salvar por cima" apagaria do desenho.
+  Set<String> sairiamDoBanco,
 });
 
 /// Colunas que dizem ONDE está cada caixa. Nome e cor ficam de fora: o
@@ -151,6 +154,11 @@ class LayoutsDaCopia {
   /// passaram de [janelaEstrutura] desde a última leitura dela ou da cópia
   /// inteira, ou com [forcar]. Sem rede, a cópia que houver; sem rede e sem
   /// cópia, lança — quem chamou mostra que não carregou.
+  /// Quando a estrutura foi lida do banco com sucesso pela última vez (null
+  /// se nunca, nesta execução). Uma leitura forçada que falha devolve a cópia
+  /// sem avisar; é por aqui que a tela sabe se o que mostra veio do banco.
+  DateTime? relidaEm(int numero) => _relidaEm[numero];
+
   Future<LinhasLayout> linhas(int numero, {bool forcar = false}) async {
     final temCopia = await carregarCopia();
     if (!forcar && !_sujas.contains(numero)) {

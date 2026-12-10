@@ -3025,7 +3025,12 @@ class TursoService {
   static const SalvamentoLayout _salvamentoFalhou = (
     resultado: ResultadoSalvarLayout.falhou,
     codigosAntes: <String>{},
+    sairiamDoBanco: <String>{},
   );
+
+  /// Ver [LayoutsDaCopia.relidaEm].
+  DateTime? layoutGondolaRelidoEm(int gondolaNum) =>
+      _layoutsGondola.relidaEm(gondolaNum);
 
   /// Grava o layout inteiro da gôndola (apaga e regrava a estrutura).
   ///
@@ -3103,6 +3108,9 @@ class TursoService {
         return (
           resultado: ResultadoSalvarLayout.conflito,
           codigosAntes: codigosAntes,
+          sairiamDoBanco: {
+            for (final r in antes) r['produto_codigo'] as String? ?? '',
+          }.difference({for (final i in itens) i.produtoCodigo})..remove(''),
         );
       }
       await tx.execute(
@@ -3180,7 +3188,11 @@ class TursoService {
         expirarQuantidades: false,
         chavesAfetadas: {chaveLayoutsGondola},
       );
-      return (resultado: ResultadoSalvarLayout.salvo, codigosAntes: codigosAntes);
+      return (
+        resultado: ResultadoSalvarLayout.salvo,
+        codigosAntes: codigosAntes,
+        sairiamDoBanco: const <String>{},
+      );
     } catch (_) {
       try {
         await tx.rollback();
@@ -3348,6 +3360,9 @@ class TursoService {
         return (
           resultado: ResultadoSalvarLayout.conflito,
           codigosAntes: codigosAntes,
+          sairiamDoBanco: {
+            for (final r in antesVisiveis) r['produto_codigo'] as String? ?? '',
+          }.difference({for (final i in itens) i.produtoCodigo})..remove(''),
         );
       }
       await tx.execute(
@@ -3421,7 +3436,11 @@ class TursoService {
         expirarQuantidades: false,
         chavesAfetadas: {chaveLayoutsEstante},
       );
-      return (resultado: ResultadoSalvarLayout.salvo, codigosAntes: codigosAntes);
+      return (
+        resultado: ResultadoSalvarLayout.salvo,
+        codigosAntes: codigosAntes,
+        sairiamDoBanco: const <String>{},
+      );
     } catch (_) {
       try {
         await tx.rollback();
