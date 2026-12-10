@@ -115,6 +115,37 @@ void main() {
     });
   });
 
+  // A tela da gôndola só libera a edição quando o layout foi CONFERIDO no
+  // banco. A leitura forçada que falha devolve a cópia sem lançar, então é
+  // relidaEm que diz se a leitura chegou ao banco.
+  group('relidaEm (conferência antes de editar)', () {
+    test('cópia velha servida sem rede não conta como conferida', () async {
+      final tabela = _Tabela([_caixa(2, 'A'), _caixa(2, 'B')]);
+      final m = _montar(tabela);
+      await _lerCopiaInteira(m.cache, tabela);
+      expect(m.layouts.relidaEm(2), isNull);
+
+      tabela.semRede = true;
+      final inicio = DateTime.now();
+      final servidas = await m.layouts.linhas(2, forcar: true);
+      expect(_codigos(servidas), ['A', 'B']);
+      final relida = m.layouts.relidaEm(2);
+      expect(relida == null || relida.isBefore(inicio), isTrue);
+    });
+
+    test('leitura forçada que chega ao banco marca a hora', () async {
+      final tabela = _Tabela([_caixa(2, 'A')]);
+      final m = _montar(tabela);
+      await _lerCopiaInteira(m.cache, tabela);
+      tabela.linhas = [_caixa(2, 'A'), _caixa(2, 'NOVO')];
+
+      final inicio = DateTime.now();
+      final lidas = await m.layouts.linhas(2, forcar: true);
+      expect(_codigos(lidas), ['A', 'NOVO']);
+      expect(m.layouts.relidaEm(2)!.isBefore(inicio), isFalse);
+    });
+  });
+
   group('releitura por estrutura', () {
     test('passada a janela, relê só a estrutura e corrige a cópia', () async {
       final tabela = _Tabela([_caixa(1, 'A'), _caixa(2, 'B')]);

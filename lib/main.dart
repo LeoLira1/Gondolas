@@ -1750,26 +1750,37 @@ enum EscolhaConflitoLayout { recarregar, salvarPorCima }
 /// é fechar sem escolher: a edição fica na tela, sem gravar.
 Future<EscolhaConflitoLayout?> perguntarConflitoDeLayout(
   BuildContext context,
-  String estrutura,
-) => showDialog<EscolhaConflitoLayout>(
+  String estrutura, {
+  List<String> sairiam = const [],
+}) => showDialog<EscolhaConflitoLayout>(
   context: context,
   builder: (ctx) => AlertDialog(
     backgroundColor: const Color(0xFF141a22),
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     title: const Text(
-      'Alterada em outro aparelho',
+      'Mudou no banco',
       style: TextStyle(
         color: Colors.white,
         fontSize: 15,
         fontWeight: FontWeight.w600,
       ),
     ),
-    content: Text(
-      '$estrutura foi alterada em outro aparelho enquanto você editava.\n\n'
-      'Recarregar mostra como ela está agora e descarta a sua edição. '
-      'Salvar por cima grava a sua edição e apaga a do outro aparelho.',
-      style: const TextStyle(color: Color(0xFF8a9aa8), fontSize: 13),
+    // Não dá para afirmar "outro aparelho": a cópia DESTE celular pode estar
+    // velha. Foi assim que a G2 perdeu produtos — o aviso parecia falso e o
+    // "Salvar por cima" regravou a cópia velha por cima do banco.
+    content: SingleChildScrollView(
+      child: Text(
+        '$estrutura está diferente no banco do que estava quando você '
+        'abriu (outro aparelho mexeu, ou a cópia deste celular estava '
+        'desatualizada).\n\n'
+        'Recarregar mostra como ela está agora e descarta a sua edição.'
+        '${sairiam.isEmpty ? ' Salvar por cima grava a sua edição no lugar '
+            'da que está no banco.' : '\n\nSalvar por cima APAGA do desenho '
+            '${sairiam.length == 1 ? 'este produto' : 'estes ${sairiam.length} produtos'}'
+            ' que estão no banco:\n${sairiam.map((n) => '• $n').join('\n')}'}',
+        style: const TextStyle(color: Color(0xFF8a9aa8), fontSize: 13),
+      ),
     ),
     actions: [
       TextButton(
@@ -1844,6 +1855,12 @@ class _GondolaPageState extends State<GondolaPage>
 
   // Gôndolas que não carregaram (sem rede e sem cópia) e já foram avisadas.
   final Set<int> _avisadasSemLayout = {};
+
+  // Gôndolas cujo layout na tela foi CONFERIDO com o banco nesta tela (não só
+  // lido da cópia do aparelho). A edição só é liberada depois disso: editar
+  // por cima de uma cópia velha leva ao conflito no salvar, e dali um "Salvar
+  // por cima" apagava do banco o que outros tinham posto.
+  final Set<int> _conferidas = {};
 
   // Outra tela por cima (Ver no mapa, ⚙️): esta fica parada — não relê nada
   // a cada aviso de dados — e se recarrega ao voltar.
@@ -2137,6 +2154,9 @@ class _GondolaPageState extends State<GondolaPage>
     final nova = (_gondolaAtual + delta).clamp(1, 12);
     setState(() {
       _gondolaAtual     = nova;
+      // Voltar a uma gôndola confere o banco de novo: outro aparelho pode ter
+      // mexido nela enquanto a tela olhava outra.
+      if (!_editadas.contains(nova)) _conferidas.remove(nova);
       // Com layout em cache, mostra na hora e atualiza em silêncio por trás;
       // a barra de progresso só aparece na primeira visita à gôndola.
       final semeou = _semearDoCache(nova);
@@ -2210,6 +2230,32 @@ class _GondolaPageState extends State<GondolaPage>
     }
     if (!mounted || _salvando || _editadas.contains(gondolaNum)) return;
     setState(() => _aplicarLayout(gondolaNum, layouts));
+    if (!_conferidas.contains(gondolaNum)) {
+      unawaited(_conferirLayout(gondolaNum));
+    }
+  }
+
+  /// Relê a gôndola do banco e, se a leitura de fato foi ao banco (a forçada
+  /// cai na cópia em silêncio quando falha), libera a edição.
+  Future<bool> _conferirLayout(int gondolaNum) async {
+    final inicio = DateTime.now();
+    final List<CaixaLayout> layouts;
+    try {
+      layouts = await TursoService().fetchLayout(gondolaNum, forceRefresh: true);
+    } catch (_) {
+      return false;
+    }
+    final relida = TursoService().layoutGondolaRelidoEm(gondolaNum);
+    if (relida == null || relida.isBefore(inicio)) return false;
+    if (!mounted) return false;
+    if (_salvando || _editadas.contains(gondolaNum)) {
+      return _conferidas.contains(gondolaNum);
+    }
+    setState(() {
+      _aplicarLayout(gondolaNum, layouts);
+      _conferidas.add(gondolaNum);
+    });
+    return true;
   }
 
   /// A gôndola está na tela como ela é (lida do banco ou da cópia) ou já em
@@ -2220,7 +2266,18 @@ class _GondolaPageState extends State<GondolaPage>
   /// Avisa uma vez por gôndola que o layout não carregou. Devolve true quando
   /// ele não está carregado (para quem ia editar desistir).
   bool _semLayoutParaEditar() {
-    if (_layoutCarregado(_gondolaAtual)) return false;
+    if (_editadas.contains(_gondolaAtual)) return false;
+    if (_layoutCarregado(_gondolaAtual)) {
+      if (_conferidas.contains(_gondolaAtual)) return false;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Conferindo o layout com o banco… tente de novo em '
+            'instantes. Sem conexão, a edição fica bloqueada.'),
+        backgroundColor: Color(0xFF1a3040),
+        duration: Duration(seconds: 2),
+      ));
+      unawaited(_conferirLayout(_gondolaAtual));
+      return true;
+    }
     if (_carregandoLayout) {
       _avisarAindaCarregando();
       return true;
@@ -2568,6 +2625,7 @@ class _GondolaPageState extends State<GondolaPage>
     if (r.resultado == ResultadoSalvarLayout.salvo) {
       _editadas.remove(numero);
       _base[numero] = itens;
+      _conferidas.add(numero);
       if (mounted) setState(() => _caixas.putIfAbsent(numero, () => []));
       // Produtos que estavam no banco logo antes do salvamento (lidos na
       // própria transação) e saíram nesta edição: os endereços ZERADOS deles
@@ -2586,7 +2644,15 @@ class _GondolaPageState extends State<GondolaPage>
     setState(() => _salvando = false);
 
     if (r.resultado == ResultadoSalvarLayout.conflito) {
-      final escolha = await perguntarConflitoDeLayout(context, 'Esta gôndola');
+      _conferidas.remove(numero);
+      final escolha = await perguntarConflitoDeLayout(
+        context,
+        'Esta gôndola',
+        sairiam: [
+          for (final c in r.sairiamDoBanco)
+            '$c ${_produtoPorCodigo[c]?.nome ?? _nomesDoLayout[c] ?? ''}'.trim(),
+        ],
+      );
       if (!mounted) return;
       // A pessoa decide sobre a gôndola que deu conflito; se a tela já está
       // em outra, nada é gravado (a edição continua na gôndola dela).
@@ -2816,6 +2882,7 @@ class _GondolaPageState extends State<GondolaPage>
       _caixas.clear();
       _base.clear();
       _avisadasSemLayout.clear();
+      _conferidas.clear();
       _produtoSelecionadoId = null;
       _produtoChip          = null;
       _expanderAberto       = null;
@@ -4822,6 +4889,10 @@ class _EstantePageState extends State<EstantePage>
                 : ehMostruario(numero)
                     ? 'Este mostruário'
                     : 'Esta estante',
+        sairiam: [
+          for (final c in r.sairiamDoBanco)
+            '$c ${_produtoPorCodigo[c]?.nome ?? ''}'.trim(),
+        ],
       );
       if (!mounted) return;
       if (escolha == EscolhaConflitoLayout.salvarPorCima &&
