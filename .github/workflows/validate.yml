@@ -14,7 +14,9 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter analyze
+      # Infos (ex.: depreciações que um Flutter novo passa a acusar) não travam;
+      # erros e warnings continuam travando.
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
       - run: dart tool/verify_recovery.dart
       - run: python3 tool/verify_rack_sql.py "$(command -v dart)"
